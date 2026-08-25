@@ -1,0 +1,27 @@
+version: "3.8"
+
+services:
+  # 学生成绩管理系统 - Qt桌面应用 (通过noVNC提供Web访问)
+  app:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: student-grade-system
+    restart: unless-stopped
+    environment:
+      - DISPLAY=:99
+      - QT_QPA_PLATFORM=xcb
+    # noVNC 端口映射 (支持环境变量覆盖)
+    ports:
+      - "${NOVNC_PORT:-8000}:6080"
+    volumes:
+      - app-data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6080"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  app-data:
+    driver: local

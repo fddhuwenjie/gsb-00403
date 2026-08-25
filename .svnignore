@@ -1,0 +1,48 @@
+# ============================================================
+# SVN 忽略规则 (svn:ignore properties)
+# ============================================================
+# 使用方法：
+#   svn propset svn:ignore -F .svnignore .
+# ============================================================
+
+# Python 编译缓存
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# 虚拟环境
+venv
+.venv
+env
+
+# IDE 配置
+.idea
+.vscode
+*.swp
+*.swo
+
+# 数据库文件（运行时生成）
+*.db
+*.db-wal
+*.db-shm
+backend/data/
+
+# 构建产物
+dist
+build
+*.egg-info
+*.spec
+
+# PyInstaller 临时文件
+*.manifest
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
+
+# 导出文件目录
+exports/
+
+# Docker 运行时
+docker-compose.override.yml
