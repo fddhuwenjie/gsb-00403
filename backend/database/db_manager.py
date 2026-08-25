@@ -242,6 +242,39 @@ class DatabaseManager:
                 )
             """)
 
+            # ============ 成绩导入批次表 ============
+            # 每次确认写入的成绩导入生成一条批次记录，用于操作日志和撤销
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS import_batches (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    batch_no      TEXT    UNIQUE NOT NULL,   -- 批次号 (如 IMP20260825153012xxxx)
+                    source_file   TEXT    DEFAULT '',        -- 来源文件路径
+                    insert_count  INTEGER DEFAULT 0,         -- 新增条数
+                    update_count  INTEGER DEFAULT 0,         -- 更新条数
+                    status        TEXT    DEFAULT '已导入',   -- 状态: 已导入/已撤销
+                    created_at    TEXT    DEFAULT (datetime('now', 'localtime'))
+                )
+            """)
+
+            # ============ 成绩导入批次明细表 ============
+            # 记录每条被写入成绩的前后值，撤销时据此回滚
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS import_batch_items (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    batch_no      TEXT    NOT NULL,           -- 所属批次号
+                    grade_id      INTEGER,                    -- 关联成绩ID
+                    student_id    TEXT    DEFAULT '',         -- 学号
+                    course_id     TEXT    DEFAULT '',         -- 课程号
+                    exam_type     TEXT    DEFAULT '',         -- 考试类型
+                    action        TEXT    DEFAULT '',         -- 动作: 新增/更新
+                    old_score     REAL,                       -- 更新前分数 (新增时为 NULL)
+                    new_score     REAL    DEFAULT 0,          -- 写入后分数
+                    created_at    TEXT    DEFAULT (datetime('now', 'localtime')),
+                    FOREIGN KEY (batch_no) REFERENCES import_batches(batch_no)
+                        ON DELETE CASCADE
+                )
+            """)
+
             # 创建常用索引以加速查询
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_students_name

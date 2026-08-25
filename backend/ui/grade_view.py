@@ -26,10 +26,12 @@ from services.student_service import StudentService
 from services.course_service import CourseService
 from services.grade_service import GradeService
 from services.log_service import LogService
+from services.grade_import_service import GradeImportService
 from ui.dialogs.grade_dialog import GradeDialog
 from ui.dialogs.toast import Toast
 from ui.dialogs.confirm_dialog import ConfirmDialog
 from ui.dialogs.import_dialog import ImportDialog
+from ui.dialogs.import_preview_dialog import ImportPreviewDialog
 from utils.export_utils import (
     export_to_excel, export_to_csv,
     import_from_excel, import_from_csv
@@ -74,6 +76,10 @@ class GradeView(QWidget):
         self.course_svc = course_service    # 课程服务（用于获取课程列表供录入选择）
         self.grade_svc = grade_service      # 成绩服务（核心业务逻辑）
         self.log_svc = log_service          # 日志服务（记录操作审计）
+        # 成绩导入服务（预览/批次写入/撤销，逻辑与界面分离）
+        self.import_svc = GradeImportService(
+            grade_service.db, grade_service, log_service
+        )
         self._setup_ui()                    # 构建界面布局
         self.refresh_data()                 # 初始加载成绩数据
 
@@ -450,34 +456,12 @@ class GradeView(QWidget):
                 Toast.error(self.window(), f"删除失败: {e}")
 
     def _on_import(self):
-        """批量导入成绩"""
-        dialog = ImportDialog(self, import_type="grade")
-
-        def do_import():
-            filepath = dialog.get_file_path()
-            if not filepath:
-                return
-            headers = ["student_id", "course_id", "score", "exam_type"]
-            if filepath.endswith(".xlsx"):
-                records = import_from_excel(filepath, headers)
-            elif filepath.endswith(".csv"):
-                records = import_from_csv(filepath, headers)
-            else:
-                dialog.append_log("不支持的文件格式")
-                return
-            if not records:
-                dialog.append_log("文件中没有可导入的数据")
-                return
-            success, fail, errors = self.grade_svc.batch_create(records)
-            dialog.set_import_result(success, fail, errors)
-            self.log_svc.log(
-                "成绩管理", "导入",
-                f"批量导入成绩: 成功{success}条, 失败{fail}条"
-            )
-            self.refresh_data()
-
-        dialog.import_btn.clicked.connect(do_import)
+        """批量导入成绩：打开预览对话框，确认后写库，支持撤销最近一批"""
+        dialog = ImportPreviewDialog(self, self.import_svc, self.log_svc)
         dialog.exec()
+        # 只要发生过写库或撤销，就刷新成绩列表
+        if dialog.committed():
+            self.refresh_data()
 
     def _on_export_excel(self):
         """导出成绩为 Excel"""
