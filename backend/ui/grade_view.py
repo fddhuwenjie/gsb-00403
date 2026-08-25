@@ -26,14 +26,12 @@ from services.student_service import StudentService
 from services.course_service import CourseService
 from services.grade_service import GradeService
 from services.log_service import LogService
+from services.grade_import_service import GradeImportService
 from ui.dialogs.grade_dialog import GradeDialog
 from ui.dialogs.toast import Toast
 from ui.dialogs.confirm_dialog import ConfirmDialog
-from ui.dialogs.import_dialog import ImportDialog
-from utils.export_utils import (
-    export_to_excel, export_to_csv,
-    import_from_excel, import_from_csv
-)
+from ui.dialogs.grade_import_dialog import GradeImportDialog
+from utils.export_utils import export_to_excel, export_to_csv
 
 
 class GradeView(QWidget):
@@ -74,6 +72,8 @@ class GradeView(QWidget):
         self.course_svc = course_service    # 课程服务（用于获取课程列表供录入选择）
         self.grade_svc = grade_service      # 成绩服务（核心业务逻辑）
         self.log_svc = log_service          # 日志服务（记录操作审计）
+        # 导入服务：解析预览、批次写入与撤销（复用成绩服务的数据库连接）
+        self.import_svc = GradeImportService(grade_service.db, grade_service)
         self._setup_ui()                    # 构建界面布局
         self.refresh_data()                 # 初始加载成绩数据
 
@@ -143,6 +143,13 @@ class GradeView(QWidget):
         import_btn.setCursor(Qt.PointingHandCursor)
         import_btn.clicked.connect(self._on_import)
         btn_layout.addWidget(import_btn)
+
+        # 撤销最近一批导入
+        undo_import_btn = QPushButton("[撤销导入]")
+        undo_import_btn.setMinimumHeight(36)
+        undo_import_btn.setCursor(Qt.PointingHandCursor)
+        undo_import_btn.clicked.connect(self._on_undo_import)
+        btn_layout.addWidget(undo_import_btn)
 
         # 导出 Excel
         export_btn = QPushButton("[导出Excel]")
@@ -450,34 +457,37 @@ class GradeView(QWidget):
                 Toast.error(self.window(), f"删除失败: {e}")
 
     def _on_import(self):
-        """批量导入成绩"""
-        dialog = ImportDialog(self, import_type="grade")
-
-        def do_import():
-            filepath = dialog.get_file_path()
-            if not filepath:
-                return
-            headers = ["student_id", "course_id", "score", "exam_type"]
-            if filepath.endswith(".xlsx"):
-                records = import_from_excel(filepath, headers)
-            elif filepath.endswith(".csv"):
-                records = import_from_csv(filepath, headers)
-            else:
-                dialog.append_log("不支持的文件格式")
-                return
-            if not records:
-                dialog.append_log("文件中没有可导入的数据")
-                return
-            success, fail, errors = self.grade_svc.batch_create(records)
-            dialog.set_import_result(success, fail, errors)
-            self.log_svc.log(
-                "成绩管理", "导入",
-                f"批量导入成绩: 成功{success}条, 失败{fail}条"
-            )
-            self.refresh_data()
-
-        dialog.import_btn.clicked.connect(do_import)
+        """批量导入成绩：先解析预览，用户确认后才写入"""
+        dialog = GradeImportDialog(
+            self, self.import_svc, on_committed=self.refresh_data
+        )
         dialog.exec()
+
+    def _on_undo_import(self):
+        """撤销最近一批导入"""
+        batch = self.import_svc.get_active_batch()
+        if not batch:
+            Toast.warning(self.window(), "没有可撤销的导入批次")
+            return
+
+        confirmed = ConfirmDialog.ask(
+            self, "撤销导入",
+            f"将撤销批次 {batch['batch_no']}：\n"
+            f"删除本批新增 {batch['new_count']} 条，"
+            f"恢复本批更新 {batch['update_count']} 条。\n确认撤销吗？",
+            danger=True
+        )
+        if confirmed:
+            try:
+                result = self.import_svc.undo_last_batch()
+                Toast.success(
+                    self.window(),
+                    f"批次已撤销：删除{result['removed']}条, "
+                    f"恢复{result['restored']}条"
+                )
+                self.refresh_data()
+            except Exception as e:
+                Toast.error(self.window(), f"撤销失败: {e}")
 
     def _on_export_excel(self):
         """导出成绩为 Excel"""
