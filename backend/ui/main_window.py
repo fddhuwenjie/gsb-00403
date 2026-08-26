@@ -26,6 +26,7 @@ from database.db_manager import DatabaseManager
 from services.student_service import StudentService
 from services.course_service import CourseService
 from services.grade_service import GradeService
+from services.grade_import_service import GradeImportService
 from services.log_service import LogService
 from ui.student_view import StudentView
 from ui.course_view import CourseView
@@ -62,6 +63,7 @@ class MainWindow(QMainWindow):
         self.course_svc = CourseService(db_manager)
         self.grade_svc = GradeService(db_manager)
         self.log_svc = LogService(db_manager)
+        self.grade_import_svc = GradeImportService(db_manager, self.log_svc)
 
         # 窗口基本设置
         self.setWindowTitle("学生成绩管理系统 v1.0")
@@ -284,7 +286,8 @@ class MainWindow(QMainWindow):
         # 成绩管理标签页
         self.grade_view = GradeView(
             self.student_svc, self.course_svc,
-            self.grade_svc, self.log_svc, self
+            self.grade_svc, self.log_svc,
+            self.grade_import_svc, self
         )
         self.tab_widget.addTab(self.grade_view, "成绩管理")
 

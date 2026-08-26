@@ -242,6 +242,39 @@ class DatabaseManager:
                 )
             """)
 
+            # ============ 成绩导入批次表 ============
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS grade_import_batches (
+                    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                    batch_no         TEXT    UNIQUE NOT NULL,  -- 批次号 (IMP+时间戳+序号)
+                    file_name        TEXT    DEFAULT '',       -- 导入文件名
+                    new_count        INTEGER DEFAULT 0,        -- 新增条数
+                    update_count     INTEGER DEFAULT 0,        -- 更新条数
+                    error_count      INTEGER DEFAULT 0,        -- 格式错误条数
+                    duplicate_count  INTEGER DEFAULT 0,        -- 重复记录条数
+                    status           TEXT    DEFAULT 'active', -- 状态: active=可撤销/undone=已撤销/locked=已被新批次锁定
+                    created_at       TEXT    DEFAULT (datetime('now', 'localtime')),
+                    undone_at        TEXT    DEFAULT ''        -- 撤销时间
+                )
+            """)
+
+            # ============ 成绩导入批次明细表（用于撤销） ============
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS grade_import_items (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    batch_no    TEXT    NOT NULL,           -- 所属批次号
+                    action      TEXT    NOT NULL,           -- 操作: insert=新增 / update=更新
+                    grade_id    INTEGER,                    -- 关联 grades 表主键
+                    student_id  TEXT    DEFAULT '',         -- 学号
+                    course_id   TEXT    DEFAULT '',         -- 课程号
+                    exam_type   TEXT    DEFAULT '',         -- 考试类型
+                    old_score   REAL    DEFAULT 0,          -- 导入前分数(更新时用于恢复)
+                    new_score   REAL    DEFAULT 0,          -- 导入后分数
+                    created_at  TEXT    DEFAULT (datetime('now', 'localtime')),
+                    FOREIGN KEY (batch_no) REFERENCES grade_import_batches(batch_no)
+                )
+            """)
+
             # 创建常用索引以加速查询
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_students_name
@@ -262,6 +295,10 @@ class DatabaseManager:
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_system_logs_time
                 ON system_logs(created_at)
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_import_items_batch
+                ON grade_import_items(batch_no)
             """)
 
             logger.info("数据库表结构初始化完成")
