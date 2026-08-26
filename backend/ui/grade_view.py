@@ -12,12 +12,11 @@
 ============================================================
 """
 
-import os
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QTableWidget, QTableWidgetItem, QHeaderView,
     QPushButton, QLineEdit, QLabel, QFileDialog,
-    QDialog, QTextEdit
+    QDialog
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QColor
@@ -26,14 +25,12 @@ from services.student_service import StudentService
 from services.course_service import CourseService
 from services.grade_service import GradeService
 from services.log_service import LogService
+from services.grade_import_service import GradeImportService
 from ui.dialogs.grade_dialog import GradeDialog
 from ui.dialogs.toast import Toast
 from ui.dialogs.confirm_dialog import ConfirmDialog
-from ui.dialogs.import_dialog import ImportDialog
-from utils.export_utils import (
-    export_to_excel, export_to_csv,
-    import_from_excel, import_from_csv
-)
+from ui.dialogs.grade_import_preview_dialog import GradeImportPreviewDialog
+from utils.export_utils import export_to_excel
 
 
 class GradeView(QWidget):
@@ -70,12 +67,13 @@ class GradeView(QWidget):
             parent: 父窗口
         """
         super().__init__(parent)
-        self.student_svc = student_service  # 学生服务（用于获取学生列表供录入选择）
-        self.course_svc = course_service    # 课程服务（用于获取课程列表供录入选择）
-        self.grade_svc = grade_service      # 成绩服务（核心业务逻辑）
-        self.log_svc = log_service          # 日志服务（记录操作审计）
-        self._setup_ui()                    # 构建界面布局
-        self.refresh_data()                 # 初始加载成绩数据
+        self.student_svc = student_service
+        self.course_svc = course_service
+        self.grade_svc = grade_service
+        self.log_svc = log_service
+        self.import_svc = GradeImportService(grade_service.db)
+        self._setup_ui()
+        self.refresh_data()
 
     def _setup_ui(self):
         """构建视图 UI"""
@@ -450,34 +448,93 @@ class GradeView(QWidget):
                 Toast.error(self.window(), f"删除失败: {e}")
 
     def _on_import(self):
-        """批量导入成绩"""
-        dialog = ImportDialog(self, import_type="grade")
+        """批量导入成绩（带预览和撤销）"""
+        filepath, _ = QFileDialog.getOpenFileName(
+            self, "选择成绩导入文件", "",
+            "CSV 文件 (*.csv);;Excel 文件 (*.xlsx);;所有文件 (*)"
+        )
+        if not filepath:
+            return
 
-        def do_import():
-            filepath = dialog.get_file_path()
-            if not filepath:
-                return
-            headers = ["student_id", "course_id", "score", "exam_type"]
-            if filepath.endswith(".xlsx"):
-                records = import_from_excel(filepath, headers)
-            elif filepath.endswith(".csv"):
-                records = import_from_csv(filepath, headers)
-            else:
-                dialog.append_log("不支持的文件格式")
-                return
-            if not records:
-                dialog.append_log("文件中没有可导入的数据")
-                return
-            success, fail, errors = self.grade_svc.batch_create(records)
-            dialog.set_import_result(success, fail, errors)
+        if not filepath.endswith(".csv"):
+            Toast.warning(self.window(), "请选择 CSV 格式文件")
+            return
+
+        try:
+            preview_data = self.import_svc.preview(filepath)
+        except Exception as e:
+            Toast.error(self.window(), f"文件解析失败: {e}")
+            return
+
+        if preview_data["summary"]["total"] == 0:
+            Toast.warning(self.window(), "文件中没有可导入的数据")
+            return
+
+        has_undoable = self.import_svc.has_undoable_batch()
+        last_batch = self.import_svc.get_last_batch_info() if has_undoable else None
+
+        dialog = GradeImportPreviewDialog(
+            self, preview_data,
+            has_undoable=has_undoable,
+            last_batch_info=last_batch
+        )
+        dialog.exec()
+
+        if dialog.is_undo_requested():
+            self._do_undo()
+            return
+
+        if not dialog.is_confirmed():
+            return
+
+        try:
+            result = self.import_svc.confirm_import(preview_data)
             self.log_svc.log(
                 "成绩管理", "导入",
-                f"批量导入成绩: 成功{success}条, 失败{fail}条"
+                f"批次{result['batch_no']}: "
+                f"新增{result['new_count']}条, "
+                f"更新{result['update_count']}条"
+            )
+            Toast.success(
+                self.window(),
+                f"导入成功 (批次{result['batch_no']})\n"
+                f"新增 {result['new_count']} 条, 更新 {result['update_count']} 条\n"
+                f"可在下次导入前撤销"
             )
             self.refresh_data()
+        except Exception as e:
+            Toast.error(self.window(), f"导入失败: {e}")
 
-        dialog.import_btn.clicked.connect(do_import)
-        dialog.exec()
+    def _do_undo(self):
+        """执行撤销最近一批导入"""
+        confirmed = ConfirmDialog.ask(
+            self, "确认撤销",
+            "确定要撤销最近一批导入吗？\n"
+            "新增的记录将被删除，更新的成绩将恢复原值。",
+            danger=True
+        )
+        if not confirmed:
+            return
+
+        try:
+            result = self.import_svc.undo_last_batch()
+            self.log_svc.log(
+                "成绩管理", "撤销",
+                f"撤销批次{result['batch_no']}: "
+                f"删除新增{result['deleted_count']}条, "
+                f"恢复更新{result['restored_count']}条"
+            )
+            Toast.success(
+                self.window(),
+                f"撤销成功 (批次{result['batch_no']})\n"
+                f"删除新增 {result['deleted_count']} 条, "
+                f"恢复更新 {result['restored_count']} 条"
+            )
+            self.refresh_data()
+        except ValueError as e:
+            Toast.warning(self.window(), str(e))
+        except Exception as e:
+            Toast.error(self.window(), f"撤销失败: {e}")
 
     def _on_export_excel(self):
         """导出成绩为 Excel"""
