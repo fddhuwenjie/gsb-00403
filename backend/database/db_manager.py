@@ -231,6 +231,42 @@ class DatabaseManager:
                 )
             """)
 
+            # ============ 导入批次表 ============
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS import_batches (
+                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                    batch_no        TEXT    UNIQUE NOT NULL,  -- 批次号
+                    filename        TEXT    DEFAULT '',       -- 导入文件名
+                    total_records   INTEGER DEFAULT 0,        -- 总记录数
+                    new_count       INTEGER DEFAULT 0,        -- 新增数
+                    update_count    INTEGER DEFAULT 0,        -- 更新数
+                    error_count     INTEGER DEFAULT 0,        -- 格式错误数
+                    duplicate_count INTEGER DEFAULT 0,        -- 重复记录数
+                    status          TEXT    DEFAULT 'active', -- active/undone
+                    created_at      TEXT    DEFAULT (datetime('now', 'localtime')),
+                    undone_at       TEXT                      -- 撤销时间
+                )
+            """)
+
+            # ============ 导入批次明细表 ============
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS import_batch_items (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    batch_id    INTEGER NOT NULL,             -- 关联批次ID
+                    grade_id    INTEGER,                      -- 关联成绩ID
+                    operation   TEXT    NOT NULL,             -- insert/update
+                    old_score   REAL,                         -- 更新前分数
+                    student_id  TEXT    NOT NULL,             -- 学号
+                    course_id   TEXT    NOT NULL,             -- 课程号
+                    score       REAL,                         -- 成绩分数
+                    exam_type   TEXT    DEFAULT '期末',       -- 考试类型
+                    row_number  INTEGER,                      -- CSV行号
+                    created_at  TEXT    DEFAULT (datetime('now', 'localtime')),
+                    FOREIGN KEY (batch_id) REFERENCES import_batches(id)
+                        ON DELETE CASCADE
+                )
+            """)
+
             # ============ 系统操作日志表 ============
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS system_logs (
@@ -262,6 +298,14 @@ class DatabaseManager:
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_system_logs_time
                 ON system_logs(created_at)
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_import_batches_status
+                ON import_batches(status)
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_import_batch_items_batch
+                ON import_batch_items(batch_id)
             """)
 
             logger.info("数据库表结构初始化完成")
